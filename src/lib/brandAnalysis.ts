@@ -1,15 +1,6 @@
-import { callGeminiImages, parseJsonFromAi } from './gemini'
+import { callGemini, callGeminiImages, parseJsonFromAi } from './gemini'
 import { imageSourceToPayload } from './videoFrames'
-import type { BrandAnalysis, BrandShot, BrandShotKind } from '../types'
-
-const KINDS: BrandShotKind[] = ['profile', 'bio', 'editing', 'other']
-
-const KIND_LABEL: Record<BrandShotKind, string> = {
-  profile: '프로필 사진',
-  bio: '바이오',
-  editing: '편집 스타일',
-  other: '기타',
-}
+import type { BrandAnalysis, BrandKind, BrandShot } from '../types'
 
 export function normalizeBrandAnalysis(value: unknown): BrandAnalysis | null {
   if (!value || typeof value !== 'object') return null
@@ -19,6 +10,7 @@ export function normalizeBrandAnalysis(value: unknown): BrandAnalysis | null {
     profile: text(raw.profile),
     bio: text(raw.bio),
     editing: text(raw.editing),
+    summary: text(raw.summary),
     pattern: text(raw.pattern),
     takeaway: text(raw.takeaway),
     analyzed_at:
@@ -26,25 +18,32 @@ export function normalizeBrandAnalysis(value: unknown): BrandAnalysis | null {
         ? raw.analyzed_at
         : new Date().toISOString(),
   }
-  if (!analysis.profile && !analysis.bio && !analysis.editing && !analysis.pattern) {
+  if (
+    !analysis.profile &&
+    !analysis.bio &&
+    !analysis.editing &&
+    !analysis.summary &&
+    !analysis.pattern
+  ) {
     return null
   }
   return analysis
 }
 
-function pickShots(shots: BrandShot[]): BrandShot[] {
-  const groups = new Map<BrandShotKind, BrandShot[]>()
+function pickImages(shots: BrandShot[]): BrandShot[] {
+  const groups = new Map<string, BrandShot[]>()
   for (const shot of shots) {
-    const list = groups.get(shot.kind) ?? []
+    if (!shot.image_url) continue
+    const list = groups.get(shot.kind_id) ?? []
     list.push(shot)
-    groups.set(shot.kind, list)
+    groups.set(shot.kind_id, list)
   }
   const picked: BrandShot[] = []
   let added = true
   while (picked.length < 6 && added) {
     added = false
-    for (const kind of KINDS) {
-      const next = groups.get(kind)?.shift()
+    for (const list of groups.values()) {
+      const next = list.shift()
       if (!next) continue
       picked.push(next)
       added = true
@@ -58,31 +57,49 @@ export async function analyzeBrandShots(
   name: string,
   handle: string | null,
   shots: BrandShot[],
+  kinds: BrandKind[],
 ): Promise<BrandAnalysis> {
-  const picked = pickShots(shots)
-  if (picked.length === 0) {
-    throw new Error('분석할 스크린샷이 없어요.')
+  const kindName = new Map(kinds.map((kind) => [kind.id, kind.name]))
+  const images = pickImages(shots)
+  const notes = shots
+    .filter((shot) => shot.body)
+    .slice(0, 12)
+    .map((shot) => `[${kindName.get(shot.kind_id) ?? '항목'}]\n${shot.body}`)
+    .join('\n\n')
+  if (images.length === 0 && !notes) {
+    throw new Error('분석할 이미지나 텍스트가 없어요.')
   }
-  const images = await Promise.all(
-    picked.map((shot) => imageSourceToPayload(shot.image_url)),
-  )
-  const order = picked
-    .map((shot, index) => `${index + 1}. ${KIND_LABEL[shot.kind]}`)
+
+  const order = images
+    .map(
+      (shot, index) =>
+        `${index + 1}. ${kindName.get(shot.kind_id) ?? '항목'}`,
+    )
     .join('\n')
   const prompt = `너는 인스타그램 계정 브랜딩을 비교하는 편집자다.
 계정: ${name}${handle ? ` (@${handle.replace(/^@/, '')})` : ''}
-아래 순서의 스크린샷만 보고, 화면에 있는 것만 적어라. 안 보이는 수치, 팔로워 수, 대사는 만들지 마라.
-${order}
+아래 자료에 있는 것만 적어라. 안 보이는 수치, 팔로워 수, 대사는 만들지 마라.
+${notes ? `\n텍스트:\n${notes}` : ''}
+${order ? `\n이미지 순서:\n${order}` : ''}
 
 JSON만 반환:
 {
-  "profile": "프로필 사진의 얼굴, 구도, 색, 반복 요소",
-  "bio": "바이오 문장 구조와 말투. 바이오 이미지가 없으면 빈 문자열",
-  "editing": "자막, 컷, 색보정, 화면 구성처럼 반복되는 편집",
+  "summary": "항목별로 반복되는 점을 짧게",
   "pattern": "이 계정이 반복하는 브랜딩을 한 줄로",
   "takeaway": "비슷하게 가져올 수 있는 점 한 줄"
 }`
-  const { text } = await callGeminiImages(prompt, images)
+
+  const text =
+    images.length > 0
+      ? (
+          await callGeminiImages(
+            prompt,
+            await Promise.all(
+              images.map((shot) => imageSourceToPayload(shot.image_url!)),
+            ),
+          )
+        ).text
+      : await callGemini(prompt)
   const parsed = normalizeBrandAnalysis(parseJsonFromAi(text))
   if (!parsed) throw new Error('분석 결과를 읽지 못했어요.')
   return parsed

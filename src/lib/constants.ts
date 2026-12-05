@@ -13,6 +13,7 @@ export const TABLES = {
   hookUsages: 'cp_hook_usages',
   appMeta: 'cp_app_meta',
   brandProfiles: 'cp_brand_profiles',
+  brandKinds: 'cp_brand_kinds',
   brandShots: 'cp_brand_shots',
 } as const
 

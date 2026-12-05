@@ -22,12 +22,18 @@ export const IDEA_STATUSES: IdeaStatus[] = [
 
 export type ViewMode = 'calendar' | 'board' | 'placement' | 'hooks' | 'branding'
 
-export type BrandShotKind = 'profile' | 'bio' | 'editing' | 'other'
+export interface BrandKind {
+  id: string
+  name: string
+  sort_order: number
+  created_at: string
+}
 
 export interface BrandAnalysis {
   profile: string
   bio: string
   editing: string
+  summary: string
   pattern: string
   takeaway: string
   analyzed_at: string
@@ -47,8 +53,9 @@ export interface BrandProfile {
 export interface BrandShot {
   id: string
   profile_id: string
-  kind: BrandShotKind
-  image_url: string
+  kind_id: string
+  image_url: string | null
+  body: string | null
   created_at: string
 }
 

@@ -330,12 +330,15 @@ function PlannerApp({
             {view === 'branding' ? (
               <BrandingLibrary
                 profiles={branding.profiles}
+                kinds={branding.kinds}
                 shots={branding.shots}
                 loading={branding.loading}
                 error={branding.error}
                 onAddProfile={branding.addProfile}
                 onUpdateProfile={branding.patchProfile}
                 onArchiveProfile={branding.archiveProfile}
+                onAddKind={branding.addKind}
+                onDeleteKind={branding.removeKind}
                 onAddShot={branding.addShot}
                 onDeleteShot={branding.removeShot}
               />

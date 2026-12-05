@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { BrandProfile, BrandShot, BrandShotKind } from '../types'
+import type { BrandKind, BrandProfile, BrandShot } from '../types'
 import {
+  createBrandKind,
   createBrandProfile,
   createBrandShot,
+  deleteBrandKind,
   deleteBrandShot,
   fetchBranding,
   updateBrandProfile,
@@ -10,6 +12,7 @@ import {
 
 export function useBranding() {
   const [profiles, setProfiles] = useState<BrandProfile[]>([])
+  const [kinds, setKinds] = useState<BrandKind[]>([])
   const [shots, setShots] = useState<BrandShot[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -19,6 +22,7 @@ export function useBranding() {
     const data = await fetchBranding()
     const ids = new Set(data.profiles.map((profile) => profile.id))
     setProfiles(data.profiles)
+    setKinds(data.kinds)
     setShots(data.shots.filter((shot) => ids.has(shot.profile_id)))
     setError(data.error)
     setLoading(false)
@@ -59,10 +63,37 @@ export function useBranding() {
     return Boolean(result.profile)
   }
 
+  async function addKind(name: string) {
+    const trimmed = name.trim()
+    if (!trimmed) return null
+    const sortOrder = kinds.reduce(
+      (max, kind) => Math.max(max, kind.sort_order),
+      0,
+    )
+    const result = await createBrandKind(trimmed, sortOrder + 1)
+    if (result.kind) {
+      setKinds((prev) =>
+        [...prev, result.kind!].sort((a, b) => a.sort_order - b.sort_order),
+      )
+    }
+    if (result.error) setError(result.error)
+    return result.kind
+  }
+
+  async function removeKind(id: string) {
+    const message = await deleteBrandKind(id)
+    if (!message) {
+      setKinds((prev) => prev.filter((kind) => kind.id !== id))
+      setShots((prev) => prev.filter((shot) => shot.kind_id !== id))
+    } else setError(message)
+    return !message
+  }
+
   async function addShot(input: {
     profile_id: string
-    kind: BrandShotKind
-    image_url: string
+    kind_id: string
+    image_url?: string | null
+    body?: string | null
   }) {
     const result = await createBrandShot(input)
     if (result.shot) setShots((prev) => [result.shot!, ...prev])
@@ -79,12 +110,15 @@ export function useBranding() {
 
   return {
     profiles,
+    kinds,
     shots,
     loading,
     error,
     addProfile,
     patchProfile,
     archiveProfile,
+    addKind,
+    removeKind,
     addShot,
     removeShot,
   }
