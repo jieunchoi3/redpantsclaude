@@ -1,11 +1,97 @@
-import type { HookAnalysis, HookSourceKind } from '../types'
+import type {
+  HookAnalysis,
+  HookElement,
+  HookElementKey,
+  HookMetrics,
+  HookSourceKind,
+} from '../types'
 import { callGeminiImages, parseJsonFromAi, type GeminiImagePayload } from './gemini'
+
+export const HOOK_ELEMENT_KEYS: HookElementKey[] = [
+  'text',
+  'visual',
+  'audio',
+  'caption',
+]
+
+export const HOOK_ELEMENT_LABELS: Record<HookElementKey, string> = {
+  text: '자막 · 화면 텍스트',
+  visual: '시각 (첫 장면)',
+  audio: '청각 (대사 · 음악 · 효과음)',
+  caption: '캡션 첫 줄',
+}
+
+export const HOOK_CTA_OPTIONS = [
+  'comment 키워드',
+  'link in bio',
+  '친구 태그',
+  '저장 유도',
+  '팔로우 유도',
+  '없음',
+]
+
+function emptyElement(): HookElement {
+  return { content: '', key: false }
+}
+
+export function emptyElements(): Record<HookElementKey, HookElement> {
+  return {
+    text: emptyElement(),
+    visual: emptyElement(),
+    audio: emptyElement(),
+    caption: emptyElement(),
+  }
+}
+
+function toNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value.replace(/[,\s]/g, ''))
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+function normalizeElements(
+  value: unknown,
+): Record<HookElementKey, HookElement> | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const result = emptyElements()
+  let any = false
+  for (const key of HOOK_ELEMENT_KEYS) {
+    const item = row[key]
+    if (typeof item === 'string') {
+      result[key] = { content: item.trim(), key: false }
+      any = any || item.trim() !== ''
+    } else if (item && typeof item === 'object') {
+      const el = item as Record<string, unknown>
+      const content = typeof el.content === 'string' ? el.content.trim() : ''
+      const isKey = el.key === true || el.key === 'true'
+      result[key] = { content, key: isKey }
+      any = any || content !== '' || isKey
+    }
+  }
+  return any ? result : undefined
+}
+
+function normalizeMetrics(value: unknown): HookMetrics | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const metrics: HookMetrics = {
+    views: toNumber(row.views),
+    likes: toNumber(row.likes),
+    saves: toNumber(row.saves),
+    shares: toNumber(row.shares),
+  }
+  return Object.values(metrics).some((v) => v !== null) ? metrics : undefined
+}
 
 export function normalizeHookAnalysis(value: unknown): HookAnalysis | null {
   if (!value || typeof value !== 'object') return null
   const row = value as Record<string, unknown>
   const text = (key: string) =>
-    typeof row[key] === 'string' ? row[key].trim() : ''
+    typeof row[key] === 'string' ? (row[key] as string).trim() : ''
   const analysis: HookAnalysis = {
     hook_line: text('hook_line'),
     visual: text('visual'),
@@ -16,8 +102,43 @@ export function normalizeHookAnalysis(value: unknown): HookAnalysis | null {
     takeaway: text('takeaway'),
     analyzed_at: text('analyzed_at') || new Date().toISOString(),
   }
-  if (!analysis.hook_line && !analysis.pattern && !analysis.why) return null
+  const kind = row.content_kind
+  if (kind === 'reel' || kind === 'card') analysis.content_kind = kind
+  const elements = normalizeElements(row.elements)
+  if (elements) analysis.elements = elements
+  if (row.card && typeof row.card === 'object') {
+    const card = row.card as Record<string, unknown>
+    const cover_text =
+      typeof card.cover_text === 'string' ? card.cover_text.trim() : ''
+    const design_note =
+      typeof card.design_note === 'string' ? card.design_note.trim() : ''
+    if (cover_text || design_note) analysis.card = { cover_text, design_note }
+  }
+  if (typeof row.format_id === 'string' && row.format_id)
+    analysis.format_id = row.format_id
+  if (text('cta')) analysis.cta = text('cta')
+  const metrics = normalizeMetrics(row.metrics)
+  if (metrics) analysis.metrics = metrics
+  if (typeof row.phrase_group === 'string' && row.phrase_group)
+    analysis.phrase_group = row.phrase_group
+
+  const hasCore = analysis.hook_line || analysis.pattern || analysis.why
+  const hasStructure =
+    analysis.content_kind ||
+    analysis.elements ||
+    analysis.card ||
+    analysis.format_id ||
+    analysis.cta ||
+    analysis.metrics ||
+    analysis.phrase_group
+  if (!hasCore && !hasStructure) return null
   return analysis
+}
+
+/** 훅에서 "이게 훅"으로 체크된 요소들 */
+export function keyElements(analysis: HookAnalysis | null): HookElementKey[] {
+  if (!analysis?.elements) return []
+  return HOOK_ELEMENT_KEYS.filter((key) => analysis.elements?.[key]?.key)
 }
 
 export function analysisSearchText(analysis: HookAnalysis | null): string {
@@ -30,6 +151,10 @@ export function analysisSearchText(analysis: HookAnalysis | null): string {
     analysis.why,
     analysis.pattern,
     analysis.takeaway,
+    ...HOOK_ELEMENT_KEYS.map((key) => analysis.elements?.[key]?.content ?? ''),
+    analysis.card?.cover_text ?? '',
+    analysis.card?.design_note ?? '',
+    analysis.cta ?? '',
   ].join('\n')
 }
 
@@ -63,8 +188,17 @@ export function buildReelAnalysisPrompt(input: {
   "structure": "초반 → 중간 → 끝을 한 문단으로",
   "why": "왜 멈추는지",
   "pattern": "다음에 다시 꺼내 쓸 패턴 이름과 공식 한 줄",
-  "takeaway": "이 계정 데이터에서 기억할 포인트 한 줄"
-}`
+  "takeaway": "이 계정 데이터에서 기억할 포인트 한 줄",
+  "content_kind": "reel",
+  "elements": {
+    "text": { "content": "화면 자막·텍스트 훅. 없으면 빈 문자열", "key": true },
+    "visual": { "content": "첫 장면에서 보이는 것", "key": false },
+    "audio": { "content": "첫 대사·음악·효과음. 프레임만으로 알 수 없으면 빈 문자열", "key": false },
+    "caption": { "content": "보이면 캡션 첫 줄, 아니면 빈 문자열", "key": false }
+  },
+  "cta": "comment 키워드 / link in bio / 친구 태그 / 저장 유도 / 팔로우 유도 / 없음 중 하나"
+}
+elements의 key는 실제로 스크롤을 멈추게 한 요소에만 true로 두세요. 여러 개 가능합니다.`
 }
 
 export async function analyzeReelFrames(input: {

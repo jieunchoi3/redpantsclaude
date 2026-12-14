@@ -30,6 +30,8 @@ import type { HookInput } from '../lib/hooks'
 import { HookAxisMultiSelect } from './HookAxisMultiSelect'
 import { HookImageExtractPanel } from './HookImageExtractPanel'
 import { HookTaxonomyInlineManager } from './HookTaxonomyInlineManager'
+import { HookStructurePanel, blankAnalysis } from './HookStructurePanel'
+import { useHookFormats } from '../lib/hookFormats'
 
 interface HookEditorModalProps {
   hook: HookItem | null
@@ -114,6 +116,9 @@ export function HookEditorModal({
   const [classifying, setClassifying] = useState(false)
   const [variating, setVariating] = useState(false)
   const [variations, setVariations] = useState<string[]>([])
+  const [duplicating, setDuplicating] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const { formats, addFormat, removeFormat } = useHookFormats()
 
   useEffect(() => {
     setContent(hook?.content ?? '')
@@ -255,6 +260,63 @@ export function HookEditorModal({
       )
   }
 
+  async function handleDuplicateAsOtherKind() {
+    const current = analysis ?? blankAnalysis()
+    const kind = current.content_kind ?? 'reel'
+    const otherKind = kind === 'reel' ? 'card' : 'reel'
+    const group = current.phrase_group || crypto.randomUUID()
+    const phrase =
+      content.trim() ||
+      current.elements?.text.content ||
+      current.card?.cover_text ||
+      ''
+    if (!phrase) {
+      setError('먼저 훅 문구를 입력해 주세요.')
+      return
+    }
+    setDuplicating(true)
+    setError(null)
+    const twin = {
+      ...blankAnalysis(),
+      content_kind: otherKind,
+      phrase_group: group,
+      format_id: null,
+      ...(otherKind === 'card'
+        ? { card: { cover_text: phrase, design_note: '' } }
+        : {
+            elements: {
+              text: { content: phrase, key: false },
+              visual: { content: '', key: false },
+              audio: { content: '', key: false },
+              caption: { content: '', key: false },
+            },
+          }),
+    } as HookAnalysis
+    const created = await onCreateHooks([
+      {
+        content: phrase,
+        medium_ids: [],
+        angle_ids: angleIds,
+        media_kind: 'none',
+        image_url: null,
+        video_url: null,
+        video_file_url: null,
+        source_note: sourceNote.trim() || null,
+        source_kind: sourceKind,
+        analysis: twin,
+        is_inbox: false,
+        account_ids: accountIds,
+      },
+    ])
+    setDuplicating(false)
+    if (created > 0) {
+      setAnalysis({ ...current, content_kind: kind, phrase_group: group })
+      setNotice(
+        `${otherKind === 'card' ? '카드뉴스' : '릴스'} 항목을 만들었어요. 저장을 눌러야 이 항목과 묶여요.`,
+      )
+    } else setError('묶음 항목을 만들지 못했어요.')
+  }
+
   async function handleAnalyze() {
     if (sourceKind === 'own' && accountIds.length === 0) {
       setError('내 콘텐츠는 계정을 먼저 고르면, 그 계정 데이터로 쌓여요.')
@@ -284,7 +346,7 @@ export function HookEditorModal({
         link: videoUrl.trim(),
         note: sourceNote.trim(),
       })
-      setAnalysis(next)
+      setAnalysis((prev) => mergeAnalysis(prev, next))
       if (!content.trim()) setContent(next.hook_line)
     } catch (err) {
       const message =
@@ -524,6 +586,25 @@ export function HookEditorModal({
               )}
             </label>
 
+            <HookStructurePanel
+              analysis={analysis}
+              onChange={setAnalysis}
+              accounts={sortedAccounts}
+              selectedAccountIds={accountIds}
+              formats={formats}
+              onAddFormat={addFormat}
+              onRemoveFormat={removeFormat}
+              onDuplicateAsOtherKind={
+                hook ? () => void handleDuplicateAsOtherKind() : undefined
+              }
+              duplicating={duplicating}
+            />
+            {notice && (
+              <p className="rounded-xl bg-[#f3f7f4] px-3 py-2 text-[11px] leading-5 text-[#4d6b57]">
+                {notice}
+              </p>
+            )}
+
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -531,7 +612,7 @@ export function HookEditorModal({
                     분류
                   </span>
                   <p className="mt-0.5 text-[11px] text-[#8e8e93]">
-                    매체와 앵글은 독립적으로 복수 선택할 수 있어요
+                    훅 공식은 여러 개 고를 수 있어요
                   </p>
                 </div>
                 <button
@@ -553,7 +634,7 @@ export function HookEditorModal({
                 <HookAxisMultiSelect
                   kind="medium"
                   label="매체"
-                  hint="카드뉴스 커버 / 릴스 음성 / 릴스 시각 / 캡션 텍스트"
+                  hint="예전 분류 — 새 항목은 위 훅 요소 ★ 로 표시하면 돼요"
                   items={mediums}
                   selectedIds={mediumIds}
                   onChange={setMediumIds}
@@ -577,8 +658,8 @@ export function HookEditorModal({
               <div>
                 <HookAxisMultiSelect
                   kind="angle"
-                  label="앵글"
-                  hint="시작형 / 정보성 / 비교형 / 긴급형 / 공감형 / 분노형"
+                  label="훅 공식"
+                  hint="I built · POV · 결과 먼저 · 큐레이션 · 반전 등 — 계정 상관없이 공통"
                   items={angles}
                   selectedIds={angleIds}
                   onChange={setAngleIds}
@@ -588,7 +669,7 @@ export function HookEditorModal({
                 />
                 {showAngleManager && (
                   <HookTaxonomyInlineManager
-                    axisLabel="앵글"
+                    axisLabel="훅 공식"
                     items={angles}
                     selectedIds={angleIds}
                     onAdd={onAddAngle}
@@ -930,4 +1011,35 @@ function MediaUploadBox({
       )}
     </div>
   )
+}
+
+/** AI 분해 결과를 넣을 때, 사용자가 이미 채운 칸은 덮어쓰지 않음 */
+function mergeAnalysis(
+  prev: HookAnalysis | null,
+  next: HookAnalysis,
+): HookAnalysis {
+  if (!prev) return next
+  const merged: HookAnalysis = { ...next }
+  merged.content_kind = prev.content_kind ?? next.content_kind
+  merged.format_id = prev.format_id ?? next.format_id
+  merged.cta = prev.cta || next.cta
+  merged.metrics = prev.metrics ?? next.metrics
+  merged.phrase_group = prev.phrase_group ?? next.phrase_group
+  merged.card = prev.card ?? next.card
+  if (prev.elements || next.elements) {
+    const userHasKeys = prev.elements
+      ? Object.values(prev.elements).some((el) => el.key)
+      : false
+    const out = { ...(next.elements ?? prev.elements!) }
+    for (const key of ['text', 'visual', 'audio', 'caption'] as const) {
+      const p = prev.elements?.[key]
+      const n = next.elements?.[key]
+      out[key] = {
+        content: p?.content || n?.content || '',
+        key: userHasKeys ? Boolean(p?.key) : Boolean(n?.key),
+      }
+    }
+    merged.elements = out
+  }
+  return merged
 }

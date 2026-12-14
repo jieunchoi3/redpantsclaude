@@ -67,6 +67,23 @@ export type HookMediaKind =
 
 export type HookSourceKind = 'reference' | 'own'
 
+export type HookContentKind = 'reel' | 'card'
+
+export type HookElementKey = 'text' | 'visual' | 'audio' | 'caption'
+
+export interface HookElement {
+  content: string
+  /** 이 요소가 실제로 멈추게 한 훅이었는지 */
+  key: boolean
+}
+
+export interface HookMetrics {
+  views: number | null
+  likes: number | null
+  saves: number | null
+  shares: number | null
+}
+
 export interface HookAnalysis {
   hook_line: string
   visual: string
@@ -76,6 +93,27 @@ export interface HookAnalysis {
   pattern: string
   takeaway: string
   analyzed_at: string
+  /** 릴스 / 카드뉴스 */
+  content_kind?: HookContentKind
+  /** 릴스 훅 요소 4칸 */
+  elements?: Record<HookElementKey, HookElement>
+  /** 카드뉴스 커버 */
+  card?: { cover_text: string; design_note: string }
+  /** cp_hook_formats.id */
+  format_id?: string | null
+  cta?: string
+  metrics?: HookMetrics
+  /** 같은 문구를 공유하는 릴스·카드뉴스 묶음 */
+  phrase_group?: string | null
+}
+
+export interface HookFormat {
+  id: string
+  name: string
+  account_id: string | null
+  content_kind: 'reel' | 'card' | 'any'
+  sort_order: number
+  created_at: string
 }
 
 export interface Category {

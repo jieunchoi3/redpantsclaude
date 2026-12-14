@@ -17,7 +17,20 @@ import {
 } from 'lucide-react'
 import type { Account, HookAngle, HookItem, HookMedium, HookSourceKind } from '../types'
 import type { HookFetchDiagnostic, HookInput } from '../lib/hooks'
-import { analysisSearchText } from '../lib/hookAnalysis'
+import {
+  HOOK_ELEMENT_KEYS,
+  analysisSearchText,
+  keyElements,
+} from '../lib/hookAnalysis'
+import { useHookFormats } from '../lib/hookFormats'
+import type { HookElementKey } from '../types'
+
+const ELEMENT_SHORT: Record<HookElementKey, string> = {
+  text: '자막',
+  visual: '시각',
+  audio: '청각',
+  caption: '캡션',
+}
 import { HookAccountChips, HookAngleBadge, HookMediumBadge } from './HookBadges'
 import { HookAxisFilterRow } from './HookAxisMultiSelect'
 import { HookEditorModal } from './HookEditorModal'
@@ -88,6 +101,16 @@ export function HookLibrary({
   const [sourceFilter, setSourceFilter] = useState<HookSourceKind | 'all'>('all')
   const [draftSource, setDraftSource] = useState<HookSourceKind>('reference')
   const [sort, setSort] = useState<HookSort>('latest')
+  const [kindFilter, setKindFilter] = useState<'all' | 'reel' | 'card'>('all')
+  const [elementFilter, setElementFilter] = useState<Set<HookElementKey>>(
+    new Set(),
+  )
+  const [formatFilter, setFormatFilter] = useState('all')
+  const { formats } = useHookFormats()
+  const formatById = useMemo(
+    () => new Map(formats.map((format) => [format.id, format])),
+    [formats],
+  )
   const [layout, setLayout] = useState<HookLayout>('grid')
   const [showTrash, setShowTrash] = useState(false)
   const [showInbox, setShowInbox] = useState(false)
@@ -159,6 +182,17 @@ export function HookLibrary({
       ) {
         return false
       }
+      if (kindFilter !== 'all') {
+        const kind = hook.analysis?.content_kind
+        if (kind !== kindFilter) return false
+      }
+      if (elementFilter.size > 0) {
+        const keys = keyElements(hook.analysis)
+        if (!keys.some((key) => elementFilter.has(key))) return false
+      }
+      if (formatFilter !== 'all' && hook.analysis?.format_id !== formatFilter) {
+        return false
+      }
       return true
     })
     return filtered.sort((a, b) => {
@@ -171,6 +205,9 @@ export function HookLibrary({
   }, [
     accountFilter,
     angleFilter,
+    elementFilter,
+    formatFilter,
+    kindFilter,
     hooks,
     mediumFilter,
     search,
@@ -179,6 +216,34 @@ export function HookLibrary({
     sort,
     sourceFilter,
   ])
+
+  const structureStats = useMemo(() => {
+    const structured = visibleHooks.filter(
+      (hook) => keyElements(hook.analysis).length > 0,
+    )
+    const elementCounts = HOOK_ELEMENT_KEYS.map((key) => ({
+      key,
+      count: structured.filter((hook) => keyElements(hook.analysis).includes(key))
+        .length,
+    }))
+    const angleCounts = new Map<string, number>()
+    const formatCounts = new Map<string, number>()
+    for (const hook of visibleHooks) {
+      for (const id of hook.angle_ids)
+        angleCounts.set(id, (angleCounts.get(id) ?? 0) + 1)
+      const formatId = hook.analysis?.format_id
+      if (formatId) formatCounts.set(formatId, (formatCounts.get(formatId) ?? 0) + 1)
+    }
+    const top = (map: Map<string, number>) =>
+      [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
+    return {
+      total: visibleHooks.length,
+      structured: structured.length,
+      elementCounts,
+      topAngles: top(angleCounts),
+      topFormats: top(formatCounts),
+    }
+  }, [visibleHooks])
 
   const accountDigest = useMemo(() => {
     if (accountFilter === 'all') return null
@@ -386,6 +451,110 @@ export function HookLibrary({
           ))}
         </div>
 
+        {!showTrash && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['all', '릴스+카드뉴스'],
+                ['reel', '릴스'],
+                ['card', '카드뉴스'],
+              ] as ['all' | 'reel' | 'card', string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setKindFilter(id)}
+                className={`rounded-full px-3 py-1.5 text-[12px] font-medium transition ${
+                  kindFilter === id
+                    ? 'bg-[#1d1d1f] text-white'
+                    : 'bg-[#f5f5f7] text-[#5d5d62] hover:bg-[#ededf0]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <span className="mx-1 h-4 w-px bg-black/10" />
+            <span className="text-[11px] font-semibold text-[#8e8e93]">★ 훅 요소</span>
+            {HOOK_ELEMENT_KEYS.map((key) => {
+              const on = elementFilter.has(key)
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() =>
+                    setElementFilter((current) => {
+                      const next = new Set(current)
+                      if (next.has(key)) next.delete(key)
+                      else next.add(key)
+                      return next
+                    })
+                  }
+                  className={`rounded-full px-3 py-1.5 text-[12px] font-medium transition ${
+                    on
+                      ? 'bg-[#f5c542] text-[#1d1d1f]'
+                      : 'bg-[#f5f5f7] text-[#5d5d62] hover:bg-[#ededf0]'
+                  }`}
+                >
+                  {ELEMENT_SHORT[key]}
+                </button>
+              )
+            })}
+            {formats.length > 0 && (
+              <select
+                value={formatFilter}
+                onChange={(e) => setFormatFilter(e.target.value)}
+                className="ml-1 rounded-full bg-[#f5f5f7] px-3 py-1.5 text-[12px] text-[#5d5d62]"
+              >
+                <option value="all">모든 포맷</option>
+                {formats.map((format) => (
+                  <option key={format.id} value={format.id}>
+                    {format.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+
+        {!showTrash && structureStats.structured > 0 && (
+          <div className="rounded-2xl bg-[#fbfaf7] px-4 py-3 text-[12px] text-[#5d5d62] ring-1 ring-black/[0.04]">
+            <p className="font-semibold text-[#1d1d1f]">
+              지금 보이는 {structureStats.total}개 중 ★ 표시된 {structureStats.structured}개 기준
+            </p>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+              {structureStats.elementCounts.map(({ key, count }) => (
+                <span key={key}>
+                  {ELEMENT_SHORT[key]} 훅{' '}
+                  <b className="text-[#1d1d1f]">
+                    {Math.round((count / structureStats.structured) * 100)}%
+                  </b>
+                </span>
+              ))}
+            </div>
+            {(structureStats.topAngles.length > 0 ||
+              structureStats.topFormats.length > 0) && (
+              <p className="mt-1.5 text-[11px] text-[#8e8e93]">
+                {structureStats.topAngles.length > 0 && (
+                  <>
+                    많이 쓴 공식:{' '}
+                    {structureStats.topAngles
+                      .map(([id, n]) => `${angleById.get(id)?.name ?? '?'} ${n}`)
+                      .join(' · ')}
+                  </>
+                )}
+                {structureStats.topFormats.length > 0 && (
+                  <>
+                    {'  '}| 포맷:{' '}
+                    {structureStats.topFormats
+                      .map(([id, n]) => `${formatById.get(id)?.name ?? '?'} ${n}`)
+                      .join(' · ')}
+                  </>
+                )}
+              </p>
+            )}
+          </div>
+        )}
+
         {!showTrash && (mediums.length > 0 || angles.length > 0) && (
           <div className="space-y-2">
             <HookAxisFilterRow
@@ -405,7 +574,7 @@ export function HookLibrary({
             />
             <HookAxisFilterRow
               kind="angle"
-              label="앵글"
+              label="훅 공식"
               items={angles}
               selectedIds={angleFilter}
               onToggle={(id) =>
@@ -676,9 +845,29 @@ function HookCard({
             {angles.map((angle) => (
               <HookAngleBadge key={angle.id} angle={angle} />
             ))}
-            {mediums.length === 0 && angles.length === 0 && (
-              <HookAngleBadge fallback="분류 미지정" />
+            {hook.analysis?.content_kind === 'card' && (
+              <span className="rounded-full bg-[#f3eef8] px-2.5 py-1 text-[10px] font-semibold text-[#6b5a86]">
+                카드뉴스
+              </span>
             )}
+            {keyElements(hook.analysis).map((key) => (
+              <span
+                key={key}
+                className="rounded-full bg-[#fdf3d4] px-2.5 py-1 text-[10px] font-semibold text-[#7a5d12]"
+              >
+                ★ {ELEMENT_SHORT[key]}
+              </span>
+            ))}
+            {hook.analysis?.phrase_group && (
+              <span className="rounded-full bg-[#eef3f8] px-2.5 py-1 text-[10px] font-semibold text-[#4d6278]">
+                🔗 묶음
+              </span>
+            )}
+            {mediums.length === 0 &&
+              angles.length === 0 &&
+              keyElements(hook.analysis).length === 0 && (
+                <HookAngleBadge fallback="분류 미지정" />
+              )}
           </div>
           <div className="flex shrink-0 gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
             {!trash && (
