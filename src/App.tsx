@@ -111,7 +111,12 @@ function PlannerApp({
   onExitWorkspace: () => void
   hookLibrary: ReturnType<typeof useHookLibrary>
 }) {
-  const [view, setView] = useState<ViewMode>('board')
+  // jieun 워크스페이스: 아이디어는 pond에서 관리하므로 보드·캘린더·이분할을 숨기고 훅 라이브러리로 시작
+  const hiddenViews: ViewMode[] =
+    workspace === 'jieun' ? ['calendar', 'board', 'placement'] : []
+  const [view, setView] = useState<ViewMode>(
+    workspace === 'jieun' ? 'hooks' : 'board',
+  )
   const [month, setMonth] = useState(() => new Date())
   const [weekAnchor, setWeekAnchor] = useState(() => new Date())
   const [jieunCalendarMode, setJieunCalendarMode] =
@@ -301,6 +306,7 @@ function PlannerApp({
               value={view}
               onChange={setView}
               calendarLabel={workspace === 'jieun' ? '캘린더' : undefined}
+              hidden={hiddenViews}
             />
             <div className="flex items-center gap-2">
               {workspace === 'jieun' && view === 'calendar' && (

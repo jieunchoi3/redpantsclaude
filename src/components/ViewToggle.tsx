@@ -4,6 +4,8 @@ interface ViewToggleProps {
   value: ViewMode
   onChange: (view: ViewMode) => void
   calendarLabel?: string
+  /** 이 워크스페이스에서 숨길 탭 */
+  hidden?: ViewMode[]
 }
 
 const VIEWS: { id: ViewMode; label: string }[] = [
@@ -18,10 +20,11 @@ export function ViewToggle({
   value,
   onChange,
   calendarLabel,
+  hidden = [],
 }: ViewToggleProps) {
   return (
     <div className="inline-flex flex-wrap rounded-2xl bg-white p-1 shadow-[var(--shadow-sm)]">
-      {VIEWS.map((view) => {
+      {VIEWS.filter((view) => !hidden.includes(view.id)).map((view) => {
         const active = value === view.id
         return (
           <button
